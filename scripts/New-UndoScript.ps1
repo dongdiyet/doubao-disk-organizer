@@ -82,7 +82,8 @@ foreach ($r in $rev) {
 [void]$sb.AppendLine('')
 [void]$sb.AppendLine('Write-Host ""')
 [void]$sb.AppendLine('Write-Host "完成：还原 $ok 项，跳过 $skip 项" -ForegroundColor Green')
-[void]$sb.AppendLine('Read-Host "按回车退出"')
+# 从管道或计划任务里调用时没有交互控制台，Read-Host 会直接报错
+[void]$sb.AppendLine('if (-not [Console]::IsInputRedirected) { Read-Host "按回车退出" }')
 
 $ps1Path = Join-Path $OutDir ("{0}_第{1}轮撤销还原.ps1" -f $Title, $Round)
 [System.IO.File]::WriteAllText($ps1Path, $sb.ToString(), (New-Object System.Text.UTF8Encoding($true)))

@@ -1,0 +1,35 @@
+# 保护清单样例
+#
+# 用法：
+#   1. 复制本文件为 protected.txt（放哪都行，建议和计划文件同一个目录）
+#   2. 一行一个路径前缀，用 # 开头的行是注释，空行忽略
+#   3. 传给脚本：
+#        .\Sort-Files.ps1 -Plan plan.tsv -Log moves.tsv -Protected protected.txt
+#        .\scan.ps1 -Root D:\ -OutFile D:\磁盘体检.md -Protected protected.txt
+#
+# 命中清单的路径，移动脚本一律拒绝执行，日志里记 PROTECTED。
+# 这一条的价值在于：它不依赖"下一个接手的人记得住"。
+#
+# ---------- 绝对路径 ----------
+# 拦截该目录及其所有子路径（盘符开头即可识别为绝对路径）
+#
+# D:\06_Videos\insta360
+# D:\05_Images\Photos_iPhone
+# D:\10_Phone_Backup
+
+# ---------- 相对名 ----------
+# 不含盘符时，拦截任何盘根下的这一项
+#
+# 我的工作目录
+# 杨振课件
+
+# ---------- 内置清单 ----------
+# 以下位置无需写在这里，脚本默认就拦：
+#   Windows / Program Files / Program Files (x86) / ProgramData / Users / Programs
+#   $RECYCLE.BIN / System Volume Information / Config.Msi / Recovery / MSOCache
+#   pagefile.sys / hiberfil.sys / swapfile.sys / bootmgr / BOOTNXT
+#   DumpStack.log / DumpStack.log.tmp
+
+# ---------- 提醒 ----------
+# 保护清单只管"不许移动"，不管"不许删除"。
+# 清空 16_待删除 是另一个动作，那里只有一条规矩：清内容，留文件夹。
