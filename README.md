@@ -124,7 +124,6 @@ disk-organizer/
 09_Mobile_Apps       iOS / Android / WP 安装包、固件
 10_Phone_Backup      手机整机备份
 11_Chat_History      聊天记录
-12_Microsoft_Store   微软商店应用包
 13_App_Data          软件配置、数据、缓存
 14_Browser_Extensions 浏览器扩展
 15_Misc              无法归类的零散文件
@@ -132,6 +131,11 @@ disk-organizer/
 18_3D_CAD            3D 模型、CAD 图纸
 19_AI_Tools          AI 相关程序与模型
 ```
+
+共 17 个类别，编号有两个空位：
+
+- **12 空着**——微软商店应用包只有二十来个，不值得占一个根目录编号，实际收在 `01_Installers\12_Microsoft_Store` 里。
+- **17 空着**——它原来是"待删除"，后来并到 16，编号就空出来了，没再往下挪别的目录。
 
 编号即排序。这是原作者用的配置，**可以直接改**：改文件夹名、增删类别都行，只要同步改 `references/taxonomy.md` 里的判断链。`16_待删除` 用中文名是作者的个人偏好，想统一成英文就改成 `16_Deletable`。
 

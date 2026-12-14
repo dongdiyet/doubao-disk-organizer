@@ -94,11 +94,15 @@
 
 ```
 09_Mobile_Apps\
-├─ iOS\             .ipa，可按工具/用途再分；同名不同版本用时间戳或版本号区分
-├─ Android\         .apk / .xapk / .apks
-├─ WindowsPhone\    .appx / .appxbundle / .appinstaller + 对应证书
-└─ Firmware\        刷机固件、ROM
+├─ WindowsPhone\      .appx / .appxbundle / .appinstaller + 对应证书（通常是最大头）
+├─ iOS\               .ipa，可按工具/用途再分；同名不同版本用时间戳或版本号区分
+├─ Android\           .apk / .xapk / .apks
+├─ Windows_UWP_Appx\  微软商店 UWP 包
+├─ Firmware_Flash\    刷机固件、ROM
+└─ Tools_Installers\  手机工具的安装包
 ```
+
+注意：微软商店包的归属容易分裂——数量少的时候放 `01_Installers\12_Microsoft_Store`，数量多就在 `09_Mobile_Apps` 下单开 `Windows_UWP_Appx`。**别在两处都放**，选一个当主目录。
 
 要点：
 - **安装包和它的证书、依赖包放一起。** `.appinstaller` 旁边就要有它信任的 `.cer`。
