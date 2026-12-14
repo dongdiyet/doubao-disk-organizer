@@ -15,20 +15,41 @@
 .PARAMETER Top
     各类清单只列前 N 条，默认 30。
 
+.PARAMETER Protected
+    保护清单文件，一行一个路径前缀。报告开头会列出本次不会动的路径。
+
 .EXAMPLE
     .\scan.ps1 -Root D:\ -OutFile D:\磁盘体检.md
+    .\scan.ps1 -Root D:\ -OutFile D:\磁盘体检.md -Protected protected.txt
 #>
 [CmdletBinding()]
 param(
     [string]$Root = 'D:\',
     [string]$OutFile,
-    [int]$Top = 30
+    [int]$Top = 30,
+    [string]$Protected
 )
 
 $ErrorActionPreference = 'Stop'
 
 if (-not (Test-Path -LiteralPath $Root)) { throw "路径不存在：$Root" }
 $Root = (Resolve-Path -LiteralPath $Root).Path
+
+# ---------- 保护清单（与 Sort-Files.ps1 保持一致） ----------
+$script:ProtectedNames = [System.Collections.Generic.List[string]]::new()
+foreach ($n in @(
+        'Windows', 'Program Files', 'Program Files (x86)', 'ProgramData', 'Users', 'Programs',
+        '$RECYCLE.BIN', 'System Volume Information', 'Config.Msi', 'Recovery', 'MSOCache'
+    )) { $script:ProtectedNames.Add("任意盘根\$n") }
+
+if ($Protected) {
+    if (-not (Test-Path -LiteralPath $Protected)) { throw "保护清单不存在：$Protected" }
+    foreach ($line in (Get-Content -LiteralPath $Protected -Encoding utf8)) {
+        $t = $line.Trim()
+        if (-not $t -or $t.StartsWith('#')) { continue }
+        $script:ProtectedNames.Add($t)
+    }
+}
 
 function Format-Size {
     param([double]$Bytes)
@@ -37,7 +58,7 @@ function Format-Size {
     return '{0:N0} KB' -f ($Bytes / 1KB)
 }
 
-# 与配对规则保持一致的族键算法：抹掉版本、位宽、站点前缀后剩下的词
+# 与 Sort-Files / 配对规则保持一致的族键算法：抹掉版本、位宽、站点前缀后剩下的词
 function Get-ClanKey {
     param([string]$Name)
     $s = $Name
@@ -47,7 +68,7 @@ function Get-ClanKey {
     $s = $s -replace '(?i)\bv?\d+(\.\d+)+', ''
     $s = $s -replace '(?<![a-z0-9])\d+', ''
     $s = $s -replace '(?i)\b(x64|x86|win32|win64|windows|win|portable|green|setup|installer|full|mini|lite|beta|alpha|release|repack|cn|zh|chs|en)\b', ''
-    $s = $s -replace '[_\-\s\.\+]', ''
+    $s = $s -replace '[ _\-\s\.\+]', ''
     return $s.ToLower()
 }
 
@@ -65,7 +86,7 @@ if (-not $totalBytes) { $totalBytes = 0 }
 
 $vol = Get-CimInstance Win32_LogicalDisk -Filter ("DeviceID='{0}'" -f $Root.Substring(0, 2)) -ErrorAction SilentlyContinue
 
-# 一级分类目录
+# 一级分类目录（形如 01_xxx）
 $groups = $files | Group-Object {
     $rel = $_.FullName.Substring($Root.Length).TrimStart('\')
     if ($rel -match '\\') { ($rel -split '\\')[0] } else { '(根级文件)' }
@@ -94,7 +115,7 @@ foreach ($a in $archives) {
 }
 $clanDup = $clan.GetEnumerator() | Where-Object { $_.Value.Count -gt 1 } | Sort-Object { $_.Value.Count } -Descending
 
-# 同大小文件组（重复候选，不计算哈希）
+# 同大小文件组（复制粘贴式重复的候选，不计算哈希）
 $sizeBucket = $files | Group-Object Length | Where-Object { $_.Count -gt 1 -and $_.Name -ne '0' } |
               Sort-Object { [int64]$_.Name * $_.Count } -Descending
 
@@ -108,6 +129,15 @@ $sb = New-Object System.Text.StringBuilder
 if ($vol) {
     [void]$sb.AppendLine(('- 磁盘：总 {0}，可用 {1}，可用率 {2:N1}%' -f (Format-Size $vol.Size), (Format-Size $vol.FreeSpace), (100 * $vol.FreeSpace / $vol.Size)))
 }
+[void]$sb.AppendLine('')
+
+[void]$sb.AppendLine('## 零、本次不会动的路径')
+[void]$sb.AppendLine('')
+[void]$sb.AppendLine('移动脚本对这些位置是硬拦截（命中即记 `PROTECTED` 并跳过），不靠人记：')
+[void]$sb.AppendLine('')
+foreach ($n in $script:ProtectedNames) { [void]$sb.AppendLine(('- `{0}`' -f $n)) }
+[void]$sb.AppendLine('')
+[void]$sb.AppendLine('> 需要额外保护某个目录（例如相机工程目录），在 `-Protected protected.txt` 里加一行路径前缀。')
 [void]$sb.AppendLine('')
 
 [void]$sb.AppendLine('## 一、根目录概览')
