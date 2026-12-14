@@ -28,7 +28,6 @@ description: 把一块盘（尤其 Windows 数据盘）按用途分类整理到�
 09_Mobile_Apps       iOS / Android / WP 安装包、UWP 包、固件
 10_Phone_Backup      手机整机备份（通常原样不动）
 11_Chat_History      微信 / QQ 聊天记录
-12_Microsoft_Store   微软商店应用包（如需）
 13_App_Data          软件配置、数据、缓存
 14_Browser_Extensions 浏览器扩展、书签
 15_Misc              无法归类的零散文件（日志、快捷方式、单文件库）
@@ -37,7 +36,7 @@ description: 把一块盘（尤其 Windows 数据盘）按用途分类整理到�
 19_AI_Tools          AI 相关安装包、便携程序、模型、应用数据
 ```
 
-编号即排序，空缺的号不必强行补齐（`17` 若被占用就留空）。每类的收纳判据与子结构见 `references/taxonomy.md`。
+编号即排序，`12`（微软商店包，实际收在 `01_Installers\12_Microsoft_Store`）与 `17`（原待删除，已并入 16）是空号，不必强行补齐。每类的收纳判据与子结构见 `references/taxonomy.md`。
 
 ## 工作流程
 
@@ -49,7 +48,7 @@ description: 把一块盘（尤其 Windows 数据盘）按用途分类整理到�
 # 直接用体检脚本（推荐）
 .\scripts\scan.ps1 -Root D:\ -OutFile D:\磁盘体检.md
 
-# 或者手动看三类目录规模
+# 或者手动看各类别规模
 Get-ChildItem -LiteralPath 'D:\' -Directory | ForEach-Object {
     $f = Get-ChildItem -LiteralPath $_.FullName -File -Recurse -Force -ErrorAction SilentlyContinue
     [pscustomobject]@{
