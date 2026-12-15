@@ -15,19 +15,24 @@
 .PARAMETER Top
     各类清单只列前 N 条，默认 30。
 
-.PARAMETER Protected
-    保护清单文件，一行一个路径前缀。报告开头会列出本次不会动的路径。
+.PARAMETER AlsoScan
+    额外参与"跨盘重复安装"比对的盘根，可给多个。同一软件在两个盘各装一份是
+    常见的空间浪费，不给这个参数就查不出来。
 
 .EXAMPLE
     .\scan.ps1 -Root D:\ -OutFile D:\磁盘体检.md
-    .\scan.ps1 -Root D:\ -OutFile D:\磁盘体检.md -Protected protected.txt
+
+.EXAMPLE
+    # 检查 C 盘，同时比对 D 盘有没有同名程序目录
+    .\scan.ps1 -Root C:\ -AlsoScan D:\ -OutFile C盘体检.md
 #>
 [CmdletBinding()]
 param(
     [string]$Root = 'D:\',
     [string]$OutFile,
     [int]$Top = 30,
-    [string]$Protected
+    [string]$Protected,
+    [string[]]$AlsoScan
 )
 
 $ErrorActionPreference = 'Stop'
@@ -55,7 +60,8 @@ function Format-Size {
     param([double]$Bytes)
     if ($Bytes -ge 1GB) { return '{0:N1} GB' -f ($Bytes / 1GB) }
     if ($Bytes -ge 1MB) { return '{0:N1} MB' -f ($Bytes / 1MB) }
-    return '{0:N0} KB' -f ($Bytes / 1KB)
+    if ($Bytes -ge 1KB) { return '{0:N0} KB' -f ($Bytes / 1KB) }
+    return '{0:N0} B' -f $Bytes
 }
 
 # 与 Sort-Files / 配对规则保持一致的族键算法：抹掉版本、位宽、站点前缀后剩下的词
@@ -70,6 +76,42 @@ function Get-ClanKey {
     $s = $s -replace '(?i)\b(x64|x86|win32|win64|windows|win|portable|green|setup|installer|full|mini|lite|beta|alpha|release|repack|cn|zh|chs|en)\b', ''
     $s = $s -replace '[ _\-\s\.\+]', ''
     return $s.ToLower()
+}
+
+# 目录体积：.NET 枚举，比 Get-ChildItem 递归快一个量级，且不产生 PSObject
+function Get-DirStat {
+    param([string]$Path)
+    $opt = [System.IO.EnumerationOptions]::new()
+    $opt.RecurseSubdirectories = $true
+    $opt.IgnoreInaccessible = $true
+    $opt.AttributesToSkip = [System.IO.FileAttributes]::ReparsePoint
+    $n = 0; $b = [int64]0
+    try {
+        foreach ($f in [System.IO.Directory]::EnumerateFiles($Path, '*', $opt)) {
+            $n++
+            try { $b += ([System.IO.FileInfo]$f).Length } catch { }
+        }
+    } catch { }
+    return [pscustomobject]@{ Files = $n; Bytes = $b }
+}
+
+# 一个盘上"可能装着某个程序"的目录：盘根一级目录 + Program Files / Programs 下的一级子目录
+function Get-ProgramDirCandidate {
+    param([string]$DriveRoot)
+    $skip = @('Windows', 'ProgramData', 'Users', '$RECYCLE.BIN', 'System Volume Information',
+        'Config.Msi', 'Recovery', 'MSOCache', 'PerfLogs', '$WINDOWS.~BT', '$Windows.~WS')
+    $out = @()
+    foreach ($d in @(Get-ChildItem -LiteralPath $DriveRoot -Directory -Force -ErrorAction SilentlyContinue)) {
+        if ($skip -contains $d.Name) { continue }
+        if ($d.Name -in @('Program Files', 'Program Files (x86)', 'Programs')) {
+            foreach ($s in @(Get-ChildItem -LiteralPath $d.FullName -Directory -Force -ErrorAction SilentlyContinue)) {
+                $out += [pscustomobject]@{ Drive = $DriveRoot; Path = $s.FullName; Name = $s.Name }
+            }
+            continue
+        }
+        $out += [pscustomobject]@{ Drive = $DriveRoot; Path = $d.FullName; Name = $d.Name }
+    }
+    return $out
 }
 
 $sw = [System.Diagnostics.Stopwatch]::StartNew()
@@ -129,6 +171,7 @@ $sb = New-Object System.Text.StringBuilder
 if ($vol) {
     [void]$sb.AppendLine(('- 磁盘：总 {0}，可用 {1}，可用率 {2:N1}%' -f (Format-Size $vol.Size), (Format-Size $vol.FreeSpace), (100 * $vol.FreeSpace / $vol.Size)))
 }
+[void]$sb.AppendLine(('- 临时目录（TEMP）：`{0}`' -f $env:TEMP))
 [void]$sb.AppendLine('')
 
 [void]$sb.AppendLine('## 零、本次不会动的路径')
@@ -242,15 +285,109 @@ $dirSize = $files | Group-Object DirectoryName | ForEach-Object {
 foreach ($d in $dirSize) { [void]$sb.AppendLine(('| `{0}` | {1} |' -f $d.Dir, (Format-Size $d.Bytes))) }
 [void]$sb.AppendLine('')
 
-[void]$sb.AppendLine('## 七、下一步')
+[void]$sb.AppendLine('## 七、零字节与残缺文件')
 [void]$sb.AppendLine('')
+$zero = @($files | Where-Object { $_.Length -eq 0 })
+$damaged = @()
+$cross = @()
+if ($zero.Count -eq 0) {
+    [void]$sb.AppendLine('没有零字节文件。')
+} else {
+    $normalClan = @{}
+    foreach ($f in ($files | Where-Object { $_.Length -gt 0 })) { $normalClan[(Get-ClanKey $f.Name)] = $true }
+    $bigExt = '(?i)^\.(iso|vhd|vhdx|vmdk|wim|esd|zip|7z|rar|tar|gz|exe|msi|msix|appx|apk|ipa|mp4|mkv|avi|psd|dng)$'
+
+    $damaged = @($zero | Where-Object {
+            $normalClan.ContainsKey((Get-ClanKey $_.Name)) -or ($_.Extension -match $bigExt)
+        })
+
+    if ($damaged.Count -gt 0) {
+        [void]$sb.AppendLine(('**{0} 个零字节文件属于"该有内容却没有"，优先怀疑搬移/下载中断。**' -f $damaged.Count))
+        [void]$sb.AppendLine('')
+        [void]$sb.AppendLine('| 文件 | 位置 | 同族正常副本 |')
+        [void]$sb.AppendLine('|---|---|---:|')
+        foreach ($z in ($damaged | Select-Object -First $Top)) {
+            $k = Get-ClanKey $z.Name
+            $sib = @($files | Where-Object { $_.Length -gt 0 -and (Get-ClanKey $_.Name) -eq $k })
+            $sibText = if ($sib.Count -gt 0) {
+                '{0} 个，最大 {1}' -f $sib.Count, (Format-Size (($sib | Measure-Object Length -Maximum).Maximum))
+            } else { '无' }
+            $rel = $z.FullName.Substring($Root.Length).TrimStart('\')
+            [void]$sb.AppendLine(('| `{0}` | `{1}` | {2} |' -f $z.Name, $rel, $sibText))
+        }
+        [void]$sb.AppendLine('')
+        [void]$sb.AppendLine('> 零字节不等于可以删：它可能是"唯一副本但已损坏"。确认损坏后进 `16_待删除`，不要直接删。')
+    } else {
+        [void]$sb.AppendLine(('共 {0} 个零字节文件，都是正常占位文件（`Thumbs.db`、锁文件、空日志等），不需要处理。' -f $zero.Count))
+    }
+    if ($zero.Count -gt $damaged.Count) {
+        [void]$sb.AppendLine('')
+        [void]$sb.AppendLine(('另有 {0} 个零字节文件未见异常。' -f ($zero.Count - $damaged.Count)))
+    }
+}
+[void]$sb.AppendLine('')
+
+[void]$sb.AppendLine('## 八、跨盘重复安装')
+[void]$sb.AppendLine('')
+if (-not $AlsoScan) {
+    [void]$sb.AppendLine('未启用跨盘比对。**同一软件在两个盘各装一份是最容易漏掉的一类浪费**——两份目录名字往往不同（`C:\图吧工具箱` 与 `D:\Program Files\图吧工具箱`），按顶层目录体积排名根本看不出来。')
+    [void]$sb.AppendLine('')
+    [void]$sb.AppendLine('```powershell')
+    [void]$sb.AppendLine('.\scripts\scan.ps1 -Root C:\ -AlsoScan D:\ -OutFile C盘体检.md')
+    [void]$sb.AppendLine('```')
+} else {
+    $roots = @($Root) + @($AlsoScan | ForEach-Object { if (Test-Path -LiteralPath $_) { (Resolve-Path -LiteralPath $_).Path } })
+    $cands = @()
+    foreach ($r in $roots) { $cands += Get-ProgramDirCandidate -DriveRoot $r }
+
+    $byKey = @{}
+    foreach ($c in $cands) {
+        $k = Get-ClanKey $c.Name
+        if (-not $k) { continue }
+        if (-not $byKey.ContainsKey($k)) { $byKey[$k] = @() }
+        $byKey[$k] += $c
+    }
+    $cross = @($byKey.GetEnumerator() | Where-Object {
+            @($_.Value | Select-Object -ExpandProperty Drive -Unique).Count -gt 1
+        } | Sort-Object Key)
+
+    if ($cross.Count -eq 0) {
+        [void]$sb.AppendLine(('比对了 {0} 个盘，没有发现跨盘同名的程序目录。' -f $roots.Count))
+    } else {
+        [void]$sb.AppendLine(('比对了 {0} 个盘，发现 **{1} 组同名程序目录**。体积接近的多半是完全重复，删掉一份即可；体积差很多的可能是"一个装程序、一个存数据"，要分开看。' -f $roots.Count, $cross.Count))
+        [void]$sb.AppendLine('')
+        [void]$sb.AppendLine('| 程序 | 路径 | 文件数 | 体积 |')
+        [void]$sb.AppendLine('|---|---|---:|---:|')
+        foreach ($g in $cross) {
+            foreach ($c in $g.Value) {
+                $st = Get-DirStat -Path $c.Path
+                [void]$sb.AppendLine(('| `{0}` | `{1}` | {2:N0} | {3} |' -f $c.Name, $c.Path, $st.Files, (Format-Size $st.Bytes)))
+            }
+        }
+        [void]$sb.AppendLine('')
+        [void]$sb.AppendLine('**留哪一份，按这个顺序查证据，不要凭"在 Program Files 里就是正版"猜：**')
+        [void]$sb.AppendLine('')
+        [void]$sb.AppendLine('1. 注册表卸载表 `HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*` 与 `WOW6432Node` 下同名项的 `InstallLocation` / `UninstallString` 指向哪份。')
+        [void]$sb.AppendLine('2. 桌面与开始菜单快捷方式（`.lnk`）的 `TargetPath` 指向哪份。')
+        [void]$sb.AppendLine('3. 目录内 `unins000.dat`、配置文件里的绝对路径。')
+        [void]$sb.AppendLine('4. 两份的最后修改时间——还在用的那份更新。')
+        [void]$sb.AppendLine('')
+        [void]$sb.AppendLine('> 一条都没有记录（卸载表里查不到、快捷方式也删了）说明两份都是"裸拷贝"，这时体积与文件数完全一致即可判完全重复，留一份、另一份进 `16_待删除`。')
+    }
+}
+[void]$sb.AppendLine('')
+
+[void]$sb.AppendLine('## 九、下一步')
+[void]$sb.AppendLine('')
+if ($damaged.Count -gt 0) { [void]$sb.AppendLine(('- **{0} 个零字节文件疑似搬移中断**，先确认原件是否还在别处，不要当垃圾清掉。' -f $damaged.Count)) }
+if (@($cross).Count -gt 0) { [void]$sb.AppendLine(('- **{0} 组程序在两个盘各有一份**，查注册表与快捷方式定哪份在用，删掉另一份。' -f @($cross).Count)) }
 if ($loose.Count -gt 0) { [void]$sb.AppendLine(('- 根目录还有 {0} 个散落文件，先给它们定归属。' -f $loose.Count)) }
 if ($archives.Count -gt 0) { [void]$sb.AppendLine(('- {0} 个孤立压缩包待配对，先按同族分组再决定去向。' -f $archives.Count)) }
 if (@($clanDup).Count -gt 0) { [void]$sb.AppendLine(('- {0} 个程序族有多个版本的包，应合并到同一文件夹。' -f @($clanDup).Count)) }
 if (@($sizeBucket).Count -gt 0) { [void]$sb.AppendLine(('- {0} 组同大小文件可进一步查重，最大的一组单个 {1}。' -f @($sizeBucket).Count, (Format-Size ([int64]$sizeBucket[0].Name)))) }
 if ($emptyDirs.Count -gt 0) { [void]$sb.AppendLine(('- {0} 个空目录，确认后可删。' -f $emptyDirs.Count)) }
 [void]$sb.AppendLine('')
-[void]$sb.AppendLine('确认结构后，按 SKILL.md 的六步流程分批执行；每一批都用 `Sort-Files.ps1` 记日志、`New-UndoScript.ps1` 生成撤销脚本。')
+[void]$sb.AppendLine('确认结构后，按 SKILL.md 的八步流程分批执行；每一批都用 `Sort-Files.ps1` 记日志、`New-UndoScript.ps1` 生成撤销脚本。')
 
 $text = $sb.ToString()
 
