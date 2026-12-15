@@ -25,7 +25,7 @@ if (-not (Test-Path -LiteralPath $Log)) { throw "日志不存在：$Log" }
 if (-not (Test-Path -LiteralPath $OutDir)) { throw "输出目录不存在：$OutDir" }
 
 $rows = Import-Csv -LiteralPath $Log -Delimiter "`t" |
-    Where-Object { $_.Result -eq 'OK' -and $_.From -and $_.To }
+    Where-Object { $_.Result -in @('OK', 'OVERRIDDEN') -and $_.From -and $_.To }
 
 if (-not $rows) { throw '日志里没有 Result=OK 的记录' }
 
