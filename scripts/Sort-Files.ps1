@@ -21,6 +21,7 @@
         MISSING    源不存在
         NO_DESTDIR 目标父目录不存在（不自动创建，防止路径写错时到处建空壳）
         PROTECTED  命中保护清单，拒绝移动
+        OVERRIDDEN 命中保护清单但被 -Allow 显式放行，已移动
         INTO_SELF  目标在源目录内部，会造成自我嵌套
         BADPLAN    To 只有根路径，无法解析出目标名
 
@@ -41,7 +42,8 @@ param(
     [Parameter(Mandatory)][string]$Plan,
     [Parameter(Mandatory)][string]$Log,
     [string]$Protected,
-    [switch]$Strict
+    [switch]$Strict,
+    [string[]]$Allow
 )
 # -WhatIf 由 CmdletBinding(SupportsShouldProcess) 自动提供，不要再手动声明同名参数
 
@@ -81,6 +83,24 @@ function Add-ProtectedFile {
 function Test-Protected {
     param([string]$Path)
     foreach ($p in $script:ProtectedPatterns) { if ($Path -match $p) { return $true } }
+    return $false
+}
+
+# ---------- 显式放行 ----------
+# 保护清单按目录名硬拦，但真实盘里会有"绿色软件被误放在 Programs 下"这种情况。
+# -Allow 只接受精确路径（或该路径之下的子路径），不做通配，避免一条参数把整个目录放开。
+$script:AllowPatterns = [System.Collections.Generic.List[string]]::new()
+foreach ($a in @($Allow)) {
+    if ([string]::IsNullOrWhiteSpace($a)) { continue }
+    if ($a -notmatch '^[A-Za-z]:\\') { throw "-Allow 必须是绝对路径：$a" }
+    $full = [System.IO.Path]::GetFullPath($a).TrimEnd('\')
+    $script:AllowPatterns.Add('^' + [regex]::Escape($full) + '(\\|$)')
+    Write-Host "显式放行：$full" -ForegroundColor Yellow
+}
+
+function Test-Allowed {
+    param([string]$Path)
+    foreach ($p in $script:AllowPatterns) { if ($Path -match $p) { return $true } }
     return $false
 }
 
@@ -126,7 +146,11 @@ function Get-MoveIntent {
     param([string]$From, [string]$To)
 
     if (-not (Test-Path -LiteralPath $From)) { return [pscustomobject]@{ State = 'MISSING' } }
-    if (Test-Protected $From) { return [pscustomobject]@{ State = 'PROTECTED' } }
+    $allowed = $false
+    if (Test-Protected $From) {
+        if (Test-Allowed $From) { $allowed = $true }
+        else { return [pscustomobject]@{ State = 'PROTECTED' } }
+    }
 
     $item = Get-Item -LiteralPath $From -Force
     $leaf = $item.Name
@@ -165,6 +189,7 @@ function Get-MoveIntent {
         DestName    = $destName
         Leaf        = $leaf
         IsContainer = $item.PSIsContainer
+        Allowed     = $allowed
     }
 }
 
@@ -204,11 +229,18 @@ function DoMove {
 
     if ($PSCmdlet.ShouldProcess($From, "移动到 $final")) {
         Move-Item -LiteralPath $From -Destination $final
-        Write-Host "  OK  $($intent.Leaf) -> $($intent.DestDir)" -ForegroundColor Green
-        Write-Log $Tag $From $final 'OK'
+        if ($intent.Allowed) {
+            Write-Host "  放行移动（原本受保护）  $($intent.Leaf) -> $($intent.DestDir)" -ForegroundColor Yellow
+            Write-Log $Tag $From $final 'OVERRIDDEN'
+        }
+        else {
+            Write-Host "  OK  $($intent.Leaf) -> $($intent.DestDir)" -ForegroundColor Green
+            Write-Log $Tag $From $final 'OK'
+        }
     }
     else {
-        Write-Host "  [试算] $($intent.Leaf) -> $final" -ForegroundColor Cyan
+        $mark = if ($intent.Allowed) { '[试算·放行]' } else { '[试算]' }
+        Write-Host "  $mark $($intent.Leaf) -> $final" -ForegroundColor Cyan
     }
 }
 
